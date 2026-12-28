@@ -11,6 +11,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <CETCompat>false</CETCompat>
     <AssemblyName>Todo</AssemblyName>
+    <RootNamespace>PaperTodo</RootNamespace>
     <Product>Todo</Product>
     <Version>1.0</Version>
     <AssemblyVersion>1.0.0.0</AssemblyVersion>
