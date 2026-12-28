@@ -727,6 +727,16 @@ public sealed partial class PaperWindow
         var morphFromEdgeRect = !collapsed ? _pendingMorphFromEdgeRect : null;
         _pendingMorphFromEdgeRect = null;
         var expandingFromPreviewCard = morphFromEdgeRect is { Height: > PaperLayoutDefaults.CapsuleHeight + 12 };
+        Rect? collapseMediumTargetRect = null;
+        if (collapsed &&
+            animate &&
+            usesDeepCapsuleMode &&
+            wasDeepCapsulePlaced &&
+            TryGetCollapsePreviewTargetRect(out var mediumTarget))
+        {
+            collapseMediumTargetRect = mediumTarget;
+        }
+        var collapsingToMediumPreview = collapseMediumTargetRect.HasValue;
         PaperRestoreGeometry? rememberedDeepCapsuleExpandedGeometry = null;
         // When morphing directly from a docked small/medium capsule, expand in-place at the
         // capsule's own edge position rather than jumping away to a distant remembered spot.
@@ -768,8 +778,12 @@ var expandedHeight = collapsed
             _startTransitionHeight = interruptedVisualHeight ?? (collapsed
                 ? expandedHeight
                 : morphFromEdgeRect?.Height ?? PaperLayoutDefaults.CapsuleHeight);
-            _targetTransitionWidth = collapsed ? finalTargetWidth : expandedWidth;
-            _targetTransitionHeight = collapsed ? finalTargetHeight : expandedHeight;
+            _targetTransitionWidth = collapsed
+                ? (collapseMediumTargetRect?.Width ?? finalTargetWidth)
+                : expandedWidth;
+            _targetTransitionHeight = collapsed
+                ? (collapseMediumTargetRect?.Height ?? finalTargetHeight)
+                : expandedHeight;
             _startTransitionChromeMargin = startChromeMargin;
             // _paper.IsCollapsed already reflects the target form here. Do not read the
             // source chrome's current margin: collapse targets the 8-DIP WPF gutter while
@@ -917,7 +931,11 @@ var expandedHeight = collapsed
             if (collapsed && usesDeepCapsuleMode && shouldRestoreCollapseStartPosition)
             {
                 Point? capsuleTargetOrigin = null;
-                if (TryGetDeepCapsuleTarget(out _, out var targetBounds))
+                if (collapseMediumTargetRect is { } mediumRect)
+                {
+                    capsuleTargetOrigin = new Point(mediumRect.Left, mediumRect.Top);
+                }
+                else if (TryGetDeepCapsuleTarget(out _, out var targetBounds))
                 {
                     var dipOrigin = WindowWorkAreaHelper.DeviceScreenPointToDip(
                         new DeviceScreenPoint(targetBounds.Left, targetBounds.Top));
@@ -944,6 +962,7 @@ var expandedHeight = collapsed
                 {
                     _animatePositionDuringFormTransition = true;
                     _isCollapsingToCapsuleTransition = true;
+                    _isCollapsingToMediumPreview = collapsingToMediumPreview;
                     _startTransitionLeft = collapseStartLeft;
                     _startTransitionTop = collapseStartTop;
                     _targetTransitionLeft = targetOrigin.X;
@@ -1017,8 +1036,9 @@ var expandedHeight = collapsed
                 var fadeOutShell = new System.Windows.Media.Animation.DoubleAnimation
                 {
                     From = 1.0,
-                    To = 0.0,
-                    Duration = TimeSpan.FromMilliseconds(AnimationTiming.ScaleMilliseconds(CollapseShellFadeMilliseconds)),
+                    To = collapsingToMediumPreview ? 0.65 : 0.0,
+                    Duration = TimeSpan.FromMilliseconds(AnimationTiming.ScaleMilliseconds(
+                        collapsingToMediumPreview ? CollapseResizeMilliseconds : CollapseShellFadeMilliseconds)),
                     EasingFunction = easeOut
                 };
                 shellAnimation = fadeOutShell;
@@ -1026,7 +1046,7 @@ var expandedHeight = collapsed
                 var fadeInCapsule = new System.Windows.Media.Animation.DoubleAnimation
                 {
                     From = 0.0,
-                    To = 1.0,
+                    To = collapsingToMediumPreview ? 0.0 : 1.0,
                     Duration = TimeSpan.FromMilliseconds(AnimationTiming.ScaleMilliseconds(CollapseResizeMilliseconds)),
                     BeginTime = TimeSpan.FromMilliseconds(AnimationTiming.ScaleMilliseconds(CollapseShellFadeMilliseconds)),
                     EasingFunction = easeOut
@@ -1138,7 +1158,13 @@ var expandedHeight = collapsed
                             EdgeCapsuleTransitionReason.State,
                             EdgeCapsuleLayout.HorizontalResizeMilliseconds);
                     }
-                    _controller.ArrangeDeepCapsules(animate: true);
+
+                    var openedAsMedium = collapsingToMediumPreview &&
+                        _controller.OpenEdgeCapsulePreviewAfterCollapseHold(this, holdMilliseconds: 1000);
+                    if (!openedAsMedium)
+                    {
+                        _controller.ArrangeDeepCapsules(animate: true);
+                    }
                     ClearEdgeCapsuleOpenOrigin();
                     HideMainWindowForDeepCapsuleRest();
                 }

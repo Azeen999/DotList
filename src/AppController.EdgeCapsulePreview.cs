@@ -30,6 +30,9 @@ public sealed partial class AppController
         _edgeCapsulePreviewCorridorExitIntent;
     private DispatcherTimer? _edgeCapsulePreviewCorridorIntentTimer;
     private DispatcherTimer? _edgeCapsulePreviewActivationIntentTimer;
+    private DispatcherTimer? _edgeCapsulePreviewCollapseHoldTimer;
+    private string? _edgeCapsulePreviewCollapseHoldOwnerPaperId;
+    private long _edgeCapsulePreviewCollapseHoldUntilTimestamp;
     private long _edgeCapsulePreviewLastDragFinishedTimestamp;
     private EdgeCapsulePreviewPointerAnchor?
         _edgeCapsulePreviewLayoutSuppressionAnchor;
@@ -178,6 +181,7 @@ public sealed partial class AppController
             EdgeCapsulePreviewCloseReason.OutsideTransferRectangle;
         ResetEdgeCapsulePreviewActivationIntent();
         ResetEdgeCapsulePreviewCorridorExitIntent();
+        CancelEdgeCapsulePreviewCollapseHold();
         _edgeCapsulePreviewIntentPredictor.Reset();
         _edgeCapsulePreviewLayoutSuppressionAnchor = null;
         var transferGeneration = ++_edgeCapsulePreviewTransferGeneration;
@@ -315,6 +319,10 @@ public sealed partial class AppController
         }
         if (!pointer.HasValue)
         {
+            if (IsEdgeCapsulePreviewCollapseHoldActiveFor(session.OwnerPaperId))
+            {
+                return;
+            }
             if (window.EdgeCapsulePreviewPointerCaptureActive)
             {
                 HoldEdgeCapsulePreviewForPointerCapture(window, session);
@@ -359,6 +367,7 @@ public sealed partial class AppController
 
         if (resolution.Target != null)
         {
+            CancelEdgeCapsulePreviewCollapseHold();
             CancelQueuedEdgeCapsulePreviewClose();
             ResetEdgeCapsulePreviewCorridorExitIntent();
             if (IsEdgeCapsulePreviewLayoutSuppressedFor(
@@ -374,6 +383,17 @@ public sealed partial class AppController
             AdvanceEdgeCapsulePreviewActivationIntent(
                 session,
                 resolution.Target,
+                pointer.Value);
+            return;
+        }
+
+        if (IsEdgeCapsulePreviewCollapseHoldActiveFor(session.OwnerPaperId))
+        {
+            CancelEdgeCapsulePreviewActivationIntent();
+            CancelQueuedEdgeCapsulePreviewClose();
+            ResetEdgeCapsulePreviewCorridorExitIntent();
+            RememberEdgeCapsulePreviewPointerResolution(
+                session,
                 pointer.Value);
             return;
         }
@@ -521,6 +541,148 @@ public sealed partial class AppController
         _edgeCapsulePreviewSession = next;
         window.ApplyEdgeCapsulePreviewResize(animate);
         ArrangeDeepCapsules(animate: animate);
+    }
+
+    private bool IsEdgeCapsulePreviewCollapseHoldActiveFor(string paperId)
+    {
+        return string.Equals(
+                _edgeCapsulePreviewCollapseHoldOwnerPaperId,
+                paperId,
+                StringComparison.Ordinal) &&
+            Stopwatch.GetTimestamp() < _edgeCapsulePreviewCollapseHoldUntilTimestamp;
+    }
+
+    private void CancelEdgeCapsulePreviewCollapseHold()
+    {
+        _edgeCapsulePreviewCollapseHoldTimer?.Stop();
+        _edgeCapsulePreviewCollapseHoldOwnerPaperId = null;
+        _edgeCapsulePreviewCollapseHoldUntilTimestamp = 0;
+    }
+
+    internal bool OpenEdgeCapsulePreviewAfterCollapseHold(
+        PaperWindow window,
+        int holdMilliseconds = 1000)
+    {
+        if (IsExiting ||
+            !State.ExperimentalEdgeCapsuleHoverPreview ||
+            !window.CanEnterEdgeCapsulePreview)
+        {
+            return false;
+        }
+
+        CancelEdgeCapsulePreviewCollapseHold();
+        var transferGeneration = ++_edgeCapsulePreviewTransferGeneration;
+        _edgeCapsulePreviewCloseGeneration++;
+        _edgeCapsulePreviewQueuedTransferPaperId = null;
+        _edgeCapsulePreviewQueuedCloseOwnerPaperId = null;
+        _edgeCapsulePreviewQueuedCloseReason =
+            EdgeCapsulePreviewCloseReason.OutsideTransferRectangle;
+        ResetEdgeCapsulePreviewActivationIntent();
+        ResetEdgeCapsulePreviewCorridorExitIntent();
+
+        var previous = _edgeCapsulePreviewSession;
+        if (previous != null &&
+            !string.Equals(
+                previous.OwnerPaperId,
+                window.EdgeCapsulePreviewPaperId,
+                StringComparison.Ordinal))
+        {
+            ReleaseTrackedOutgoingEdgeCapsulePreview();
+            if (_windows.TryGetValue(previous.OwnerPaperId, out var oldOwner))
+            {
+                oldOwner.SetEdgeCapsulePreviewClosed(animate: false);
+            }
+            _edgeCapsulePreviewSession = null;
+        }
+
+        var request = window.PrepareEdgeCapsulePreview();
+        if (request == null ||
+            transferGeneration != _edgeCapsulePreviewTransferGeneration)
+        {
+            return false;
+        }
+
+        var basePlan = BuildCurrentEdgeCapsuleQueuePlan();
+        var queueKey = QueueKey(window.EdgeCapsulePreviewPaper);
+        var next = EdgeCapsulePreviewLayoutCoordinator.OpenOrTransfer(
+            basePlan,
+            null,
+            queueKey,
+            window.EdgeCapsulePreviewPaperId,
+            request.Size,
+            PaperLayoutDefaults.CapsuleHeight,
+            DeepCapsuleGap);
+        if (next == null)
+        {
+            return false;
+        }
+
+        _edgeCapsulePreviewSession = next;
+        if (!window.SetEdgeCapsulePreviewOpen(request, animate: false))
+        {
+            if (transferGeneration == _edgeCapsulePreviewTransferGeneration &&
+                string.Equals(
+                    _edgeCapsulePreviewSession?.OwnerPaperId,
+                    next.OwnerPaperId,
+                    StringComparison.Ordinal))
+            {
+                _edgeCapsulePreviewSession = null;
+                ArrangeDeepCapsules(animate: false);
+            }
+            return false;
+        }
+
+        ArrangeDeepCapsules(animate: true);
+
+        var ownerPaperId = window.EdgeCapsulePreviewPaperId;
+        var holdMs = Math.Max(100, holdMilliseconds);
+        _edgeCapsulePreviewCollapseHoldOwnerPaperId = ownerPaperId;
+        _edgeCapsulePreviewCollapseHoldUntilTimestamp =
+            Stopwatch.GetTimestamp() +
+            (long)(Stopwatch.Frequency * (holdMs / 1000.0));
+
+        _edgeCapsulePreviewCollapseHoldTimer ??= CreateCollapseHoldTimer();
+        _edgeCapsulePreviewCollapseHoldTimer.Stop();
+        _edgeCapsulePreviewCollapseHoldTimer.Interval = TimeSpan.FromMilliseconds(holdMs);
+        _edgeCapsulePreviewCollapseHoldTimer.Start();
+        return true;
+    }
+
+    private DispatcherTimer CreateCollapseHoldTimer()
+    {
+        var timer = new DispatcherTimer(DispatcherPriority.Normal);
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            var heldOwnerId = _edgeCapsulePreviewCollapseHoldOwnerPaperId;
+            _edgeCapsulePreviewCollapseHoldOwnerPaperId = null;
+            _edgeCapsulePreviewCollapseHoldUntilTimestamp = 0;
+
+            if (IsExiting ||
+                string.IsNullOrEmpty(heldOwnerId) ||
+                _edgeCapsulePreviewSession is not { } session ||
+                !string.Equals(session.OwnerPaperId, heldOwnerId, StringComparison.Ordinal) ||
+                !_windows.TryGetValue(heldOwnerId, out var owner))
+            {
+                return;
+            }
+
+            if (owner.EdgeCapsulePreviewPointerCaptureActive)
+            {
+                return;
+            }
+
+            if (WindowNative.TryGetCursorScreenPosition(out var pointer) &&
+                owner.IsEdgeCapsuleInteractiveAt(pointer))
+            {
+                // Pointer is currently hovering over the medium preview card; let normal hover
+                // lifecycle keep it open until the pointer leaves.
+                return;
+            }
+
+            CloseEdgeCapsulePreview(animate: true, arrange: true);
+        };
+        return timer;
     }
 
     private void QueueEdgeCapsulePreviewClose(
@@ -1096,6 +1258,7 @@ public sealed partial class AppController
             EdgeCapsulePreviewCloseReason.OutsideTransferRectangle;
         ResetEdgeCapsulePreviewActivationIntent();
         ResetEdgeCapsulePreviewCorridorExitIntent();
+        CancelEdgeCapsulePreviewCollapseHold();
         ReleaseTrackedOutgoingEdgeCapsulePreview();
         if (transferGeneration != _edgeCapsulePreviewTransferGeneration ||
             closeGeneration != _edgeCapsulePreviewCloseGeneration ||

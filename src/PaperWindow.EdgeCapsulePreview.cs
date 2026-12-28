@@ -283,6 +283,60 @@ public sealed partial class PaperWindow
             refreshLayout: true);
     }
 
+    internal bool TryGetCollapsePreviewTargetRect(out Rect targetRectDip)
+    {
+        targetRectDip = default;
+        if (!_controller.State.ExperimentalEdgeCapsuleHoverPreview ||
+            !HasDeepCapsuleSlotPlacement ||
+            IsDeepCapsuleRetractedIntoMaster)
+        {
+            return false;
+        }
+
+        try
+        {
+            var layout = CaptureEdgeCapsuleLayoutSnapshot();
+            if (!layout.IsUsable)
+            {
+                return false;
+            }
+
+            var provider = ResolveEdgeCapsulePreviewProvider();
+            var descriptor = provider.Describe(CreateEdgeCapsulePreviewContext());
+            var workArea = layout.Monitor.LocalWorkAreaDip;
+            var normalized = descriptor.Size.Normalize(
+                Math.Max(1, workArea.Width - 16),
+                Math.Max(1, workArea.Height - 16));
+            var previewBodyWidth = Math.Max(1, normalized.WidthDip - layout.MaximumCloseWidthDip);
+            var previewBounds = EdgeCapsuleGeometry.Calculate(new EdgeCapsuleGeometryInput(
+                layout.Monitor,
+                layout.Edge,
+                layout.NormalTopDip,
+                previewBodyWidth,
+                layout.MaximumCloseWidthDip,
+                normalized.HeightDip)).Bounds;
+            if (previewBounds.IsEmpty)
+            {
+                return false;
+            }
+
+            var dipOrigin = WindowWorkAreaHelper.DeviceScreenPointToDip(
+                new DeviceScreenPoint(previewBounds.Left, previewBounds.Top));
+            var scaleX = Math.Max(1, layout.Monitor.DpiScaleX);
+            var scaleY = Math.Max(1, layout.Monitor.DpiScaleY);
+            targetRectDip = new Rect(
+                dipOrigin.X,
+                dipOrigin.Y,
+                previewBounds.Width / scaleX,
+                previewBounds.Height / scaleY);
+            return targetRectDip.Width > 1 && targetRectDip.Height > 1;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private bool TryGetRuntimeVariableEdgeCapsulePreviewCapacity(
         out EdgeCapsulePreviewSize size,
         out string source)

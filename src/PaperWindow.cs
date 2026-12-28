@@ -120,6 +120,7 @@ public sealed partial class PaperWindow : Window
     private TextBlock? _capsuleCloseGlyph;
     private bool _animatePositionDuringFormTransition;
     private bool _isCollapsingToCapsuleTransition;
+    private bool _isCollapsingToMediumPreview;
     private double _startTransitionLeft;
     private double _startTransitionTop;
     private double _targetTransitionLeft;
@@ -3051,9 +3052,11 @@ public sealed partial class PaperWindow : Window
 
             if (_isCollapsingToCapsuleTransition)
             {
-                _paperChrome.Opacity = currentProgress > 0.72
-                    ? Math.Max(0.18, 1.0 - ((currentProgress - 0.72) / 0.28) * 0.82)
-                    : 1.0;
+                _paperChrome.Opacity = _isCollapsingToMediumPreview
+                    ? 1.0
+                    : currentProgress > 0.72
+                        ? Math.Max(0.18, 1.0 - ((currentProgress - 0.72) / 0.28) * 0.82)
+                        : 1.0;
             }
             else
             {
@@ -3076,6 +3079,7 @@ public sealed partial class PaperWindow : Window
     {
         _animatePositionDuringFormTransition = false;
         _isCollapsingToCapsuleTransition = false;
+        _isCollapsingToMediumPreview = false;
         _formContentHost.ExpandedSize = null;
         _paperChrome.Opacity = 1.0;
         _paperChrome.Width = double.NaN;
