@@ -320,15 +320,20 @@ public sealed partial class PaperWindow
                 return false;
             }
 
+            var handoffBounds = EdgeCapsuleGeometry.FloatingHandoffBoundsForDockedBounds(
+                previewBounds,
+                layout.Edge,
+                layout.Monitor.DpiScaleX,
+                WindowChromeMargin);
             var dipOrigin = WindowWorkAreaHelper.DeviceScreenPointToDip(
-                new DeviceScreenPoint(previewBounds.Left, previewBounds.Top));
+                new DeviceScreenPoint(handoffBounds.Left, handoffBounds.Top));
             var scaleX = Math.Max(1, layout.Monitor.DpiScaleX);
             var scaleY = Math.Max(1, layout.Monitor.DpiScaleY);
             targetRectDip = new Rect(
                 dipOrigin.X,
                 dipOrigin.Y,
-                previewBounds.Width / scaleX,
-                previewBounds.Height / scaleY);
+                handoffBounds.Width / scaleX,
+                handoffBounds.Height / scaleY);
             return targetRectDip.Width > 1 && targetRectDip.Height > 1;
         }
         catch

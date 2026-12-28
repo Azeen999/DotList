@@ -60,7 +60,8 @@ public sealed partial class PaperWindow
 
     private bool ChangeEdgeCapsulePaperForm(
         EdgeCapsulePaperForm paperForm,
-        bool reserveWhileExpanded)
+        bool reserveWhileExpanded,
+        bool invalidate = true)
     {
         _controller.CompleteEdgeCapsuleQueueCompositionProxyFor(this);
         var markOpenedFromEdge = EdgeCapsuleOpenOriginPolicy.ShouldMarkOpenedFromEdge(
@@ -72,7 +73,8 @@ public sealed partial class PaperWindow
         }
 
         var accepted = DispatchEdgeCapsuleIntent(
-            EdgeCapsuleIntent.PaperFormChanged(paperForm, reserveWhileExpanded));
+            EdgeCapsuleIntent.PaperFormChanged(paperForm, reserveWhileExpanded),
+            invalidate ? EdgeCapsuleDirty.Presentation : EdgeCapsuleDirty.None);
         if (accepted && markOpenedFromEdge)
         {
             MarkEdgeCapsuleOpenedFromEdge();

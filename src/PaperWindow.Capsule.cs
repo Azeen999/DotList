@@ -725,8 +725,12 @@ public sealed partial class PaperWindow
             && ExpandedFromDeepCapsuleEdge
             && !_controller.State.ShowDeepCapsuleWhileExpanded;
         var morphFromEdgeRect = !collapsed ? _pendingMorphFromEdgeRect : null;
+        var expandingFromPreviewCard = !collapsed && _pendingMorphFromPreviewCard;
+        var deferEdgeHideForMorph = !collapsed && animate && expandingFromDeepCapsuleEdge && _pendingDeferEdgeHideForMorph;
         _pendingMorphFromEdgeRect = null;
-        var expandingFromPreviewCard = morphFromEdgeRect is { Height: > PaperLayoutDefaults.CapsuleHeight + 12 };
+        _pendingMorphFromEdgeDeviceBounds = null;
+        _pendingMorphFromPreviewCard = false;
+        _pendingDeferEdgeHideForMorph = false;
         Rect? collapseMediumTargetRect = null;
         if (collapsed &&
             animate &&
@@ -763,11 +767,11 @@ public sealed partial class PaperWindow
         }
         RefreshExperimentalOpacity();
         var expandedWidth = collapsed
-    ? RoundToDevicePixelX(_controller.UsesNativeMicaWindows && interruptedVisualWidth.HasValue ? _transitionBaseWidth : Width)
-    : finalTargetWidth;
-var expandedHeight = collapsed
-    ? RoundToDevicePixelY(_controller.UsesNativeMicaWindows && interruptedVisualHeight.HasValue ? _transitionBaseHeight : Height)
-    : finalTargetHeight;
+            ? RoundToDevicePixelX(_controller.UsesNativeMicaWindows && interruptedVisualWidth.HasValue ? _transitionBaseWidth : Width)
+            : finalTargetWidth;
+        var expandedHeight = collapsed
+            ? RoundToDevicePixelY(_controller.UsesNativeMicaWindows && interruptedVisualHeight.HasValue ? _transitionBaseHeight : Height)
+            : finalTargetHeight;
         if (animate)
         {
             _transitionBaseWidth = expandedWidth;
@@ -815,7 +819,7 @@ var expandedHeight = collapsed
             UpdateTransitionVisuals(0.0);
             if (!collapsed)
             {
-                _shell.Opacity = expandingFromPreviewCard ? 0.55 : 0.0;
+                _shell.Opacity = expandingFromPreviewCard ? 1.0 : 0.0;
                 _capsuleShell.Opacity = expandingFromPreviewCard ? 0.0 : 1.0;
             }
         }
@@ -832,11 +836,13 @@ var expandedHeight = collapsed
                 return;
         }
 
+        Point? precomputedExpandTargetOrigin = null;
         if (!collapsed)
         {
             ChangeEdgeCapsulePaperForm(
                 EdgeCapsulePaperForm.Expanded,
-                keepDeepCapsuleSlotReservation);
+                keepDeepCapsuleSlotReservation,
+                invalidate: !deferEdgeHideForMorph);
             if (_controller.State.ShowDeepCapsuleWhileExpanded &&
                 _controller.CanPaperDisplayAsCapsule(_paper) &&
                 (expandingFromDeepCapsuleEdge ||
@@ -850,16 +856,27 @@ var expandedHeight = collapsed
             }
             else if (alignExpandedToDockedEdge || expandingFromDeepCapsuleEdge)
             {
-                MoveWindowWithoutGeometrySave(() =>
+                if (animate &&
+                    expandingFromDeepCapsuleEdge &&
+                    rememberedDeepCapsuleExpandedGeometry == null &&
+                    TryComputeExpandedDockedTargetOrigin(finalTargetWidth, finalTargetHeight, requiredEdgeInset: 0, out var computedOrigin))
                 {
-                    if (rememberedDeepCapsuleExpandedGeometry is not PaperRestoreGeometry rememberedPlacement ||
-                        !TryApplyRememberedDeepCapsuleExpandedGeometry(rememberedPlacement))
+                    precomputedExpandTargetOrigin = computedOrigin;
+                    _deepCapsuleDevicePlacementGeneration++;
+                }
+                else
+                {
+                    MoveWindowWithoutGeometrySave(() =>
                     {
-                        AlignExpandedToDockedEdge(finalTargetWidth, finalTargetHeight, requiredEdgeInset: 0);
-                    }
-                });
+                        if (rememberedDeepCapsuleExpandedGeometry is not PaperRestoreGeometry rememberedPlacement ||
+                            !TryApplyRememberedDeepCapsuleExpandedGeometry(rememberedPlacement))
+                        {
+                            AlignExpandedToDockedEdge(finalTargetWidth, finalTargetHeight, requiredEdgeInset: 0);
+                        }
+                    });
+                }
             }
-            if (arrangeDeepCapsulesAfterExpand)
+            if (arrangeDeepCapsulesAfterExpand && !deferEdgeHideForMorph)
             {
                 _controller.ArrangeDeepCapsules(animate: true);
             }
@@ -894,11 +911,17 @@ var expandedHeight = collapsed
         if (collapsed)
         {
             RefreshCapsuleLabel();
-            _capsuleShell.Visibility = Visibility.Visible;
+            _capsuleShell.Visibility = collapsingToMediumPreview
+                ? Visibility.Collapsed
+                : Visibility.Visible;
         }
         else
         {
             _shell.Visibility = Visibility.Visible;
+            if (expandingFromPreviewCard)
+            {
+                _capsuleShell.Visibility = Visibility.Collapsed;
+            }
 
             // Restore note images before the expand fade so i: markers are not briefly exposed
             // while rendering is still suspended from the prior collapsed state.
@@ -969,9 +992,7 @@ var expandedHeight = collapsed
                     _targetTransitionTop = targetOrigin.Y;
                 }
             }
-            else if (!collapsed && expandingFromDeepCapsuleEdge &&
-                     IsFiniteWindowCoordinate(Left) &&
-                     IsFiniteWindowCoordinate(Top))
+            else if (!collapsed && expandingFromDeepCapsuleEdge)
             {
                 Point? sourceOrigin = null;
                 if (morphFromEdgeRect is { } rect)
@@ -985,14 +1006,20 @@ var expandedHeight = collapsed
                     sourceOrigin = new Point(dipOrigin.X, dipOrigin.Y);
                 }
 
-                if (sourceOrigin is { } origin)
+                var targetLeft = precomputedExpandTargetOrigin?.X ?? Left;
+                var targetTop = precomputedExpandTargetOrigin?.Y ?? Top;
+                if (sourceOrigin is { } origin &&
+                    IsFiniteWindowCoordinate(targetLeft) &&
+                    IsFiniteWindowCoordinate(targetTop))
                 {
+                    _deepCapsuleDevicePlacementGeneration++;
                     _animatePositionDuringFormTransition = true;
                     _isCollapsingToCapsuleTransition = false;
+                    _isExpandingFromMediumPreview = expandingFromPreviewCard;
                     _startTransitionLeft = origin.X;
                     _startTransitionTop = origin.Y;
-                    _targetTransitionLeft = Left;
-                    _targetTransitionTop = Top;
+                    _targetTransitionLeft = targetLeft;
+                    _targetTransitionTop = targetTop;
                     MoveWindowWithoutGeometrySave(() =>
                     {
                         Left = origin.X;
@@ -1003,8 +1030,23 @@ var expandedHeight = collapsed
 
             if (!collapsed && !_controller.UsesNativeMicaWindows)
             {
-                Width = expandedWidth;
-                Height = expandedHeight;
+                MoveWindowWithoutGeometrySave(() =>
+                {
+                    Width = expandedWidth;
+                    Height = expandedHeight;
+                });
+            }
+
+            if (!collapsed)
+            {
+                _shell.Opacity = expandingFromPreviewCard ? 1.0 : 0.0;
+                _capsuleShell.Opacity = expandingFromPreviewCard ? 0.0 : 1.0;
+                UpdateTransitionVisuals(0.0);
+                UpdateLayout();
+                if (Opacity < 1.0)
+                {
+                    Opacity = 1.0;
+                }
             }
 
             var easeOut = new System.Windows.Media.Animation.CubicEase
@@ -1036,7 +1078,7 @@ var expandedHeight = collapsed
                 var fadeOutShell = new System.Windows.Media.Animation.DoubleAnimation
                 {
                     From = 1.0,
-                    To = collapsingToMediumPreview ? 0.65 : 0.0,
+                    To = collapsingToMediumPreview ? 1.0 : 0.0,
                     Duration = TimeSpan.FromMilliseconds(AnimationTiming.ScaleMilliseconds(
                         collapsingToMediumPreview ? CollapseResizeMilliseconds : CollapseShellFadeMilliseconds)),
                     EasingFunction = easeOut
@@ -1055,8 +1097,7 @@ var expandedHeight = collapsed
             }
             else
             {
-                _shell.Opacity = expandingFromPreviewCard ? 0.55 : 0.0;
-
+                _shell.Opacity = expandingFromPreviewCard ? 1.0 : 0.0;
                 _capsuleShell.Opacity = expandingFromPreviewCard ? 0.0 : 1.0;
 
                 var fadeOutCapsule = new System.Windows.Media.Animation.DoubleAnimation
@@ -1071,10 +1112,10 @@ var expandedHeight = collapsed
 
                 var fadeInShell = new System.Windows.Media.Animation.DoubleAnimation
                 {
-                    From = expandingFromPreviewCard ? 0.55 : 0.0,
+                    From = expandingFromPreviewCard ? 1.0 : 0.0,
                     To = 1.0,
                     Duration = TimeSpan.FromMilliseconds(AnimationTiming.ScaleMilliseconds(
-                        expandingFromPreviewCard ? ExpandAnimationMilliseconds : ExpandShellFadeInMilliseconds)),
+                        expandingFromPreviewCard ? 1 : ExpandShellFadeInMilliseconds)),
                     BeginTime = expandingFromPreviewCard
                         ? TimeSpan.Zero
                         : TimeSpan.FromMilliseconds(AnimationTiming.ScaleMilliseconds(ExpandCapsuleFadeOutMilliseconds)),
@@ -1083,22 +1124,29 @@ var expandedHeight = collapsed
                 shellAnimation = fadeInShell;
             }
 
-            progressAnim.Completed += (s, e) =>
+            void FinalizeWindowTransitionLayout(bool hideMainWindowBeforeReset)
             {
-                if (transitionGeneration != _collapseTransitionGeneration)
+                if (hideMainWindowBeforeReset)
                 {
-                    return;
+                    ClearEdgeCapsuleOpenOrigin();
+                    HideMainWindowForDeepCapsuleRest();
                 }
 
-                // 1. Set local values before clearing animations to prevent snapping/flicker
-                TransitionProgress = 1.0;
-                UpdateTransitionVisuals(1.0);
+                if (!collapsed && _animatePositionDuringFormTransition)
+                {
+                    MoveWindowWithoutGeometrySave(() =>
+                    {
+                        Left = RoundToDevicePixelX(_targetTransitionLeft);
+                        Top = RoundToDevicePixelY(_targetTransitionTop);
+                    });
+                }
 
                 if (collapsed)
                 {
                     _shell.Opacity = 0.0;
                     _capsuleShell.Opacity = 1.0;
                     _shell.Visibility = Visibility.Collapsed;
+                    _capsuleShell.Visibility = Visibility.Visible;
                 }
                 else
                 {
@@ -1146,6 +1194,68 @@ var expandedHeight = collapsed
                 {
                     _controller.UpdateGeometry(_paper, this);
                 }
+                if (!collapsed)
+                {
+                    FinishExpandSnapStateRestore();
+                }
+                UpdateTaskbarVisibility();
+            }
+
+            progressAnim.Completed += (s, e) =>
+            {
+                if (transitionGeneration != _collapseTransitionGeneration)
+                {
+                    return;
+                }
+
+                // 1. Set local values before clearing animations to prevent snapping/flicker
+                TransitionProgress = 1.0;
+                UpdateTransitionVisuals(1.0);
+
+                if (collapsed && arrangeDeepCapsulesAfterCollapse && collapsingToMediumPreview)
+                {
+                    if (wasDeepCapsulePlaced)
+                    {
+                        ChangeEdgeCapsulePaperForm(
+                            EdgeCapsulePaperForm.Collapsed,
+                            reserveWhileExpanded: false,
+                            invalidate: false);
+                    }
+
+                    if (_controller.OpenEdgeCapsulePreviewAfterCollapseHold(this, holdMilliseconds: 1000))
+                    {
+                        // Keep PaperWindow frozen at Medium's exact screen rect until the edge
+                        // preview host has committed and painted its first frame, then hide
+                        // PaperWindow underneath it to eliminate the cross-HWND empty-frame flash.
+                        void FinalizeCollapseToMediumHandoff(int retriesRemaining)
+                        {
+                            if (transitionGeneration != _collapseTransitionGeneration ||
+                                _windowLifecycle != PaperWindowLifecycleState.Alive ||
+                                !_paper.IsCollapsed)
+                            {
+                                return;
+                            }
+
+                            if (_edgeCapsuleHost?.IsVisible != true && retriesRemaining > 0)
+                            {
+                                Dispatcher.BeginInvoke(
+                                    (Action)(() => FinalizeCollapseToMediumHandoff(retriesRemaining - 1)),
+                                    System.Windows.Threading.DispatcherPriority.Loaded);
+                                return;
+                            }
+
+                            FinalizeWindowTransitionLayout(hideMainWindowBeforeReset: true);
+                        }
+
+                        Dispatcher.BeginInvoke(
+                            (Action)(() => FinalizeCollapseToMediumHandoff(2)),
+                            System.Windows.Threading.DispatcherPriority.Loaded);
+                        return;
+                    }
+                }
+
+                FinalizeWindowTransitionLayout(hideMainWindowBeforeReset: false);
+
                 if (arrangeDeepCapsulesAfterCollapse)
                 {
                     if (wasDeepCapsulePlaced &&
@@ -1159,23 +1269,13 @@ var expandedHeight = collapsed
                             EdgeCapsuleLayout.HorizontalResizeMilliseconds);
                     }
 
-                    var openedAsMedium = collapsingToMediumPreview &&
-                        _controller.OpenEdgeCapsulePreviewAfterCollapseHold(this, holdMilliseconds: 1000);
-                    if (!openedAsMedium)
-                    {
-                        _controller.ArrangeDeepCapsules(animate: true);
-                    }
+                    _controller.ArrangeDeepCapsules(animate: true);
                     ClearEdgeCapsuleOpenOrigin();
                     HideMainWindowForDeepCapsuleRest();
                 }
-                if (!collapsed)
-                {
-                    FinishExpandSnapStateRestore();
-                }
-                UpdateTaskbarVisibility();
             };
 
-            void StartAnimation()
+            void BeginFormAnimations()
             {
                 if (transitionGeneration != _collapseTransitionGeneration ||
                     _windowLifecycle != PaperWindowLifecycleState.Alive || !IsPaperFormTransitioning)
@@ -1183,6 +1283,44 @@ var expandedHeight = collapsed
                 _shell.BeginAnimation(UIElement.OpacityProperty, shellAnimation);
                 _capsuleShell.BeginAnimation(UIElement.OpacityProperty, capsuleAnimation);
                 BeginAnimation(TransitionProgressProperty, progressAnim);
+            }
+
+            void StartAnimation()
+            {
+                if (transitionGeneration != _collapseTransitionGeneration ||
+                    _windowLifecycle != PaperWindowLifecycleState.Alive || !IsPaperFormTransitioning)
+                    return;
+
+                if (deferEdgeHideForMorph)
+                {
+                    // Wait for WPF's Render pass to present PaperWindow's initial Medium-sized
+                    // frame at 100% opacity, then hide the docked edge preview host and begin
+                    // expanding seamlessly on the next Loaded tick.
+                    Dispatcher.BeginInvoke(
+                        (Action)(() =>
+                        {
+                            if (transitionGeneration != _collapseTransitionGeneration ||
+                                _windowLifecycle != PaperWindowLifecycleState.Alive ||
+                                !IsPaperFormTransitioning)
+                            {
+                                return;
+                            }
+
+                            _controller.CloseEdgeCapsulePreviewForClose(this);
+                            FlushEdgeCapsulePresentation(
+                                EdgeCapsuleTransitionReason.State,
+                                EdgeCapsuleDirty.Presentation | EdgeCapsuleDirty.Measure);
+                            if (arrangeDeepCapsulesAfterExpand)
+                            {
+                                _controller.ArrangeDeepCapsules(animate: true);
+                            }
+                            BeginFormAnimations();
+                        }),
+                        System.Windows.Threading.DispatcherPriority.Loaded);
+                    return;
+                }
+
+                BeginFormAnimations();
             }
             if (_nativeMica != null) _nativeMica.StartFormAnimation(StartAnimation);
             else StartAnimation();

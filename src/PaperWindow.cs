@@ -121,6 +121,7 @@ public sealed partial class PaperWindow : Window
     private bool _animatePositionDuringFormTransition;
     private bool _isCollapsingToCapsuleTransition;
     private bool _isCollapsingToMediumPreview;
+    private bool _isExpandingFromMediumPreview;
     private double _startTransitionLeft;
     private double _startTransitionTop;
     private double _targetTransitionLeft;
@@ -3060,9 +3061,7 @@ public sealed partial class PaperWindow : Window
             }
             else
             {
-                _paperChrome.Opacity = currentProgress < 0.22
-                    ? Math.Clamp(0.25 + (currentProgress / 0.22) * 0.75, 0.25, 1.0)
-                    : 1.0;
+                _paperChrome.Opacity = 1.0;
             }
         }
 
@@ -3080,6 +3079,7 @@ public sealed partial class PaperWindow : Window
         _animatePositionDuringFormTransition = false;
         _isCollapsingToCapsuleTransition = false;
         _isCollapsingToMediumPreview = false;
+        _isExpandingFromMediumPreview = false;
         _formContentHost.ExpandedSize = null;
         _paperChrome.Opacity = 1.0;
         _paperChrome.Width = double.NaN;

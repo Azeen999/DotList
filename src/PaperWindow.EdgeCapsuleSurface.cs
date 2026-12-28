@@ -9,7 +9,10 @@ public sealed partial class PaperWindow
 
     private int _deepCapsuleDevicePlacementGeneration;
     private Rect? _pendingMorphFromEdgeRect;
+    private DeviceScreenRect? _pendingMorphFromEdgeDeviceBounds;
     private int? _pendingMorphAnchorTopDevice;
+    private bool _pendingMorphFromPreviewCard;
+    private bool _pendingDeferEdgeHideForMorph;
 
     internal bool TryCaptureDeepCapsuleModeHandoff(out DeepCapsuleModeHandoff handoff)
     {
@@ -168,13 +171,32 @@ public sealed partial class PaperWindow
         if (_paper.IsCollapsed)
         {
             CapturePendingMorphFromEdgeGeometry();
-            _controller.CloseEdgeCapsulePreviewForClose(this);
-            ShowMainWindowForDeepCapsuleActivation();
+            var deferEdgeHideForMorph = _pendingMorphFromEdgeRect.HasValue &&
+                _controller.State.EnableAnimations &&
+                _controller.State.UseCapsuleMode &&
+                _controller.State.UseDeepCapsuleMode &&
+                HasDeepCapsuleSlotPlacement;
+            _pendingDeferEdgeHideForMorph = deferEdgeHideForMorph;
+            if (!deferEdgeHideForMorph)
+            {
+                _controller.CloseEdgeCapsulePreviewForClose(this);
+            }
+            ShowMainWindowForDeepCapsuleActivation(keepTransparentForMorph: deferEdgeHideForMorph);
             if (!IsWindowAlive)
             {
                 return;
             }
-            SetCollapsedState(false, alignExpandedToDockedEdge: true, activateOnExpand: true);
+            try
+            {
+                SetCollapsedState(false, alignExpandedToDockedEdge: true, activateOnExpand: true);
+            }
+            finally
+            {
+                if (IsWindowAlive && IsVisible && Opacity < 1.0)
+                {
+                    Opacity = 1.0;
+                }
+            }
         }
         else if (!TryHandleExpandedDeepCapsuleRepeatClick())
         {
@@ -204,7 +226,9 @@ public sealed partial class PaperWindow
         return true;
     }
 
-    private void ShowMainWindowForDeepCapsuleActivation(ProgrammaticPaperExpansionOrigin? programmaticOrigin = null)
+    private void ShowMainWindowForDeepCapsuleActivation(
+        ProgrammaticPaperExpansionOrigin? programmaticOrigin = null,
+        bool keepTransparentForMorph = false)
     {
         if (!IsWindowAlive)
         {
@@ -226,9 +250,14 @@ public sealed partial class PaperWindow
             return;
         }
 
-        var bootstrapBounds = programmaticOrigin == null
-            ? DeepCapsuleMainWindowBootstrapBounds()
-            : default;
+        var morphBootstrapBounds = programmaticOrigin == null
+            ? _pendingMorphFromEdgeDeviceBounds
+            : null;
+        var bootstrapBounds = morphBootstrapBounds is { IsEmpty: false }
+            ? morphBootstrapBounds.Value
+            : programmaticOrigin == null
+                ? DeepCapsuleMainWindowBootstrapBounds()
+                : default;
         if (programmaticOrigin == null &&
             _pendingMorphFromEdgeRect == null &&
             _controller.TryGetRememberedDeepCapsuleExpandedGeometry(
@@ -245,16 +274,21 @@ public sealed partial class PaperWindow
         var useNativeBootstrap = !bootstrapBounds.IsEmpty;
 
         BeginAnimation(Window.OpacityProperty, null);
-        Opacity = useNativeBootstrap ? 0 : 1.0;
+        Opacity = useNativeBootstrap || keepTransparentForMorph ? 0 : 1.0;
         try
         {
             MoveWindowWithoutGeometrySave(() =>
             {
-                Width = DesiredCapsuleWindowWidth;
-                Height = PaperLayoutDefaults.CapsuleHeight;
+                Width = _pendingMorphFromEdgeRect?.Width ?? DesiredCapsuleWindowWidth;
+                Height = _pendingMorphFromEdgeRect?.Height ?? PaperLayoutDefaults.CapsuleHeight;
                 if (programmaticOrigin is { } targetPlacement)
                 {
                     MoveMainWindowToProgrammaticExpansionOrigin(targetPlacement);
+                }
+                else if (!useNativeBootstrap && _pendingMorphFromEdgeRect is { } morphRect)
+                {
+                    Left = morphRect.Left;
+                    Top = morphRect.Top;
                 }
                 else if (!useNativeBootstrap && _edgeCapsuleHost != null)
                 {
@@ -280,7 +314,12 @@ public sealed partial class PaperWindow
                 if (useNativeBootstrap &&
                     !TryApplyDeepCapsuleDeviceBounds(bootstrapBounds))
                 {
-                    if (_edgeCapsuleHost != null)
+                    if (_pendingMorphFromEdgeRect is { } fallbackMorphRect)
+                    {
+                        Left = fallbackMorphRect.Left;
+                        Top = fallbackMorphRect.Top;
+                    }
+                    else if (_edgeCapsuleHost != null)
                     {
                         var slotOrigin = WindowWorkAreaHelper.DeviceScreenPointToDip(
                             _edgeCapsuleHost.ScreenOrigin());
@@ -301,7 +340,10 @@ public sealed partial class PaperWindow
         }
         finally
         {
-            Opacity = 1.0;
+            if (!keepTransparentForMorph)
+            {
+                Opacity = 1.0;
+            }
         }
     }
 
@@ -397,6 +439,7 @@ public sealed partial class PaperWindow
             {
                 if (generation != _deepCapsuleDevicePlacementGeneration ||
                     _paper.IsCollapsed ||
+                    IsPaperFormTransitioning ||
                     !IsVisible)
                 {
                     return;
@@ -650,34 +693,96 @@ public sealed partial class PaperWindow
     private void CapturePendingMorphFromEdgeGeometry()
     {
         _pendingMorphFromEdgeRect = null;
+        _pendingMorphFromEdgeDeviceBounds = null;
         _pendingMorphAnchorTopDevice = null;
+        _pendingMorphFromPreviewCard = IsEdgeCapsulePreviewOpen;
         if (TryGetEdgeCapsuleAppliedGeometry(out var currentGeom) &&
             !currentGeom.Bounds.IsEmpty)
         {
+            var handoffBounds = EdgeCapsuleGeometry.FloatingHandoffBoundsForDockedBounds(
+                currentGeom.Bounds,
+                MyDeepCapsuleEdge,
+                currentGeom.DpiScaleX,
+                WindowChromeMargin);
             var dipOrigin = WindowWorkAreaHelper.DeviceScreenPointToDip(
-                new DeviceScreenPoint(currentGeom.Bounds.Left, currentGeom.Bounds.Top));
+                new DeviceScreenPoint(handoffBounds.Left, handoffBounds.Top));
             var scaleX = Math.Max(1, currentGeom.DpiScaleX);
             var scaleY = Math.Max(1, currentGeom.DpiScaleY);
+            _pendingMorphFromEdgeDeviceBounds = handoffBounds;
             _pendingMorphFromEdgeRect = new Rect(
                 dipOrigin.X,
                 dipOrigin.Y,
-                currentGeom.Bounds.Width / scaleX,
-                currentGeom.Bounds.Height / scaleY);
+                handoffBounds.Width / scaleX,
+                handoffBounds.Height / scaleY);
             _pendingMorphAnchorTopDevice = currentGeom.Bounds.Top;
         }
         else if (TryGetDeepCapsuleTarget(out _, out var targetBounds) &&
                  !targetBounds.IsEmpty)
         {
-            var dipOrigin = WindowWorkAreaHelper.DeviceScreenPointToDip(
-                new DeviceScreenPoint(targetBounds.Left, targetBounds.Top));
             var monitor = DeepCapsuleMonitorGeometry();
+            var handoffBounds = EdgeCapsuleGeometry.FloatingHandoffBoundsForDockedBounds(
+                targetBounds,
+                MyDeepCapsuleEdge,
+                monitor.DpiScaleX,
+                WindowChromeMargin);
+            var dipOrigin = WindowWorkAreaHelper.DeviceScreenPointToDip(
+                new DeviceScreenPoint(handoffBounds.Left, handoffBounds.Top));
+            _pendingMorphFromEdgeDeviceBounds = handoffBounds;
             _pendingMorphFromEdgeRect = new Rect(
                 dipOrigin.X,
                 dipOrigin.Y,
-                targetBounds.Width / Math.Max(1, monitor.DpiScaleX),
-                targetBounds.Height / Math.Max(1, monitor.DpiScaleY));
+                handoffBounds.Width / Math.Max(1, monitor.DpiScaleX),
+                handoffBounds.Height / Math.Max(1, monitor.DpiScaleY));
             _pendingMorphAnchorTopDevice = targetBounds.Top;
         }
+    }
+
+    private bool TryComputeExpandedDockedTargetOrigin(
+        double targetWidth,
+        double targetHeight,
+        double requiredEdgeInset,
+        out Point targetOriginDip)
+    {
+        targetOriginDip = default;
+        var monitor = DeepCapsuleMonitorGeometry();
+        var width = Math.Max(targetWidth, PaperLayoutDefaults.MinWidth);
+        var height = Math.Max(targetHeight, PaperLayoutDefaults.MinHeight);
+        var edgeInset = Math.Max(0, requiredEdgeInset);
+        var committedFrame = EdgeCapsulePresentationFrame.Hidden;
+        var hasCommittedFrame = _edgeCapsuleHost?.TryGetAppliedPresentation(
+            out committedFrame) == true;
+        var appliedBounds = hasCommittedFrame
+            ? committedFrame.Bounds
+            : default;
+        var hasQueueTarget = TryGetDeepCapsuleTarget(
+            out _,
+            out var queueTargetBounds);
+        var anchorTop = _pendingMorphAnchorTopDevice
+            ?? (!appliedBounds.IsEmpty
+                ? appliedBounds.Top
+                : hasQueueTarget
+                    ? queueTargetBounds.Top
+                    : WindowNative.TryGetWindowDeviceBounds(this, out var currentBounds)
+                        ? currentBounds.Top
+                        : monitor.WorkArea.Top);
+        _pendingMorphAnchorTopDevice = null;
+        var targetBounds = EdgeCapsuleGeometry.PaperBoundsForDockedEdge(
+            monitor,
+            MyDeepCapsuleEdge,
+            anchorTop,
+            width,
+            height,
+            edgeInset,
+            DeepCapsuleTopMargin);
+        if (targetBounds.IsEmpty)
+        {
+            return false;
+        }
+
+        var dipOrigin = WindowWorkAreaHelper.DeviceScreenPointToDip(
+            new DeviceScreenPoint(targetBounds.Left, targetBounds.Top));
+        targetOriginDip = new Point(dipOrigin.X, dipOrigin.Y);
+        return true;
     }
 
     private void AlignExpandedToDockedEdge(double targetWidth, double targetHeight, double requiredEdgeInset = 0)
