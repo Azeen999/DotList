@@ -30,6 +30,13 @@ internal static class EdgeCapsuleTargetPlanner
             EdgeCapsuleGestureState.FloatingReordering or
             EdgeCapsuleGestureState.DockingHandoff or
             EdgeCapsuleGestureState.DockingReveal;
+        // When expanded from the edge queue, keep the compact slot reserved in queue layout
+        // so sibling capsules stay in place, while hiding this capsule's own visual/hit-test
+        // surface so the small/medium pill disappears cleanly into the expanded paper.
+        if (model.State.Slot == EdgeCapsuleSlotState.ExpandedReserved && !ownsFloatingHost)
+        {
+            return EdgeCapsulePresentationPlan.Hidden;
+        }
         var dockedSuppressed = model.State.Gesture is
             EdgeCapsuleGestureState.FloatingTransfer or
             EdgeCapsuleGestureState.FloatingReordering or

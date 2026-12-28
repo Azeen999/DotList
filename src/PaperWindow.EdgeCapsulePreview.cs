@@ -45,9 +45,7 @@ public sealed partial class PaperWindow
         (EdgeCapsuleGesture == EdgeCapsuleGestureState.Idle ||
          (IsEdgeCapsulePreviewOpen &&
           EdgeCapsuleGesture == EdgeCapsuleGestureState.PendingClick)) &&
-        (EdgeCapsuleSlot is
-            EdgeCapsuleSlotState.CollapsedDocked or
-            EdgeCapsuleSlotState.ExpandedReserved);
+        (EdgeCapsuleSlot == EdgeCapsuleSlotState.CollapsedDocked);
 
     internal EdgeCapsulePreviewRequest? PrepareEdgeCapsulePreview()
     {

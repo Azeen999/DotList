@@ -724,10 +724,15 @@ public sealed partial class PaperWindow
             && usesDeepCapsuleMode
             && ExpandedFromDeepCapsuleEdge
             && !_controller.State.ShowDeepCapsuleWhileExpanded;
+        var morphFromEdgeRect = !collapsed ? _pendingMorphFromEdgeRect : null;
+        _pendingMorphFromEdgeRect = null;
+        var expandingFromPreviewCard = morphFromEdgeRect is { Height: > PaperLayoutDefaults.CapsuleHeight + 12 };
         PaperRestoreGeometry? rememberedDeepCapsuleExpandedGeometry = null;
-        // An explicit open origin outranks edge history; edge-driven expansion still restores it.
+        // When morphing directly from a docked small/medium capsule, expand in-place at the
+        // capsule's own edge position rather than jumping away to a distant remembered spot.
         if (programmaticOrigin == null &&
             expandingFromDeepCapsuleEdge &&
+            morphFromEdgeRect == null &&
             _controller.TryGetRememberedDeepCapsuleExpandedGeometry(_paper, targetWidth, targetHeight, out var rememberedGeometry))
         {
             rememberedDeepCapsuleExpandedGeometry = rememberedGeometry;
@@ -757,8 +762,12 @@ var expandedHeight = collapsed
         {
             _transitionBaseWidth = expandedWidth;
             _transitionBaseHeight = expandedHeight;
-            _startTransitionWidth = interruptedVisualWidth ?? (collapsed ? expandedWidth : capsuleWidth);
-            _startTransitionHeight = interruptedVisualHeight ?? (collapsed ? expandedHeight : PaperLayoutDefaults.CapsuleHeight);
+            _startTransitionWidth = interruptedVisualWidth ?? (collapsed
+                ? expandedWidth
+                : morphFromEdgeRect?.Width ?? capsuleWidth);
+            _startTransitionHeight = interruptedVisualHeight ?? (collapsed
+                ? expandedHeight
+                : morphFromEdgeRect?.Height ?? PaperLayoutDefaults.CapsuleHeight);
             _targetTransitionWidth = collapsed ? finalTargetWidth : expandedWidth;
             _targetTransitionHeight = collapsed ? finalTargetHeight : expandedHeight;
             _startTransitionChromeMargin = startChromeMargin;
@@ -792,8 +801,8 @@ var expandedHeight = collapsed
             UpdateTransitionVisuals(0.0);
             if (!collapsed)
             {
-                _shell.Opacity = 0.0;
-                _capsuleShell.Opacity = 1.0;
+                _shell.Opacity = expandingFromPreviewCard ? 0.55 : 0.0;
+                _capsuleShell.Opacity = expandingFromPreviewCard ? 0.0 : 1.0;
             }
         }
 
@@ -827,15 +836,12 @@ var expandedHeight = collapsed
             }
             else if (alignExpandedToDockedEdge || expandingFromDeepCapsuleEdge)
             {
-                var requiredEdgeInset = keepDeepCapsuleSlotReservation
-                    ? ExpandedDeepCapsuleVisibleWidth() + DeepCapsuleGap
-                    : 0;
                 MoveWindowWithoutGeometrySave(() =>
                 {
                     if (rememberedDeepCapsuleExpandedGeometry is not PaperRestoreGeometry rememberedPlacement ||
                         !TryApplyRememberedDeepCapsuleExpandedGeometry(rememberedPlacement))
                     {
-                        AlignExpandedToDockedEdge(finalTargetWidth, finalTargetHeight, requiredEdgeInset);
+                        AlignExpandedToDockedEdge(finalTargetWidth, finalTargetHeight, requiredEdgeInset: 0);
                     }
                 });
             }
@@ -846,14 +852,14 @@ var expandedHeight = collapsed
         }
         else
         {
-            if (wasDeepCapsulePlaced)
+            if (wasDeepCapsulePlaced && !animate)
             {
                 if (ChangeEdgeCapsulePaperForm(
                         EdgeCapsulePaperForm.Collapsed,
                         reserveWhileExpanded: false))
                 {
                     RequestEdgeCapsulePresentation(
-                        animate,
+                        false,
                         EdgeCapsuleTransitionReason.State,
                         EdgeCapsuleLayout.HorizontalResizeMilliseconds);
                 }
@@ -946,22 +952,34 @@ var expandedHeight = collapsed
             }
             else if (!collapsed && expandingFromDeepCapsuleEdge &&
                      IsFiniteWindowCoordinate(Left) &&
-                     IsFiniteWindowCoordinate(Top) &&
-                     TryGetDeepCapsuleTarget(out _, out var sourceBounds))
+                     IsFiniteWindowCoordinate(Top))
             {
-                var sourceOrigin = WindowWorkAreaHelper.DeviceScreenPointToDip(
-                    new DeviceScreenPoint(sourceBounds.Left, sourceBounds.Top));
-                _animatePositionDuringFormTransition = true;
-                _isCollapsingToCapsuleTransition = false;
-                _startTransitionLeft = sourceOrigin.X;
-                _startTransitionTop = sourceOrigin.Y;
-                _targetTransitionLeft = Left;
-                _targetTransitionTop = Top;
-                MoveWindowWithoutGeometrySave(() =>
+                Point? sourceOrigin = null;
+                if (morphFromEdgeRect is { } rect)
                 {
-                    Left = sourceOrigin.X;
-                    Top = sourceOrigin.Y;
-                });
+                    sourceOrigin = new Point(rect.Left, rect.Top);
+                }
+                else if (TryGetDeepCapsuleTarget(out _, out var sourceBounds))
+                {
+                    var dipOrigin = WindowWorkAreaHelper.DeviceScreenPointToDip(
+                        new DeviceScreenPoint(sourceBounds.Left, sourceBounds.Top));
+                    sourceOrigin = new Point(dipOrigin.X, dipOrigin.Y);
+                }
+
+                if (sourceOrigin is { } origin)
+                {
+                    _animatePositionDuringFormTransition = true;
+                    _isCollapsingToCapsuleTransition = false;
+                    _startTransitionLeft = origin.X;
+                    _startTransitionTop = origin.Y;
+                    _targetTransitionLeft = Left;
+                    _targetTransitionTop = Top;
+                    MoveWindowWithoutGeometrySave(() =>
+                    {
+                        Left = origin.X;
+                        Top = origin.Y;
+                    });
+                }
             }
 
             if (!collapsed && !_controller.UsesNativeMicaWindows)
@@ -1017,25 +1035,29 @@ var expandedHeight = collapsed
             }
             else
             {
-                _shell.Opacity = 0.0;
+                _shell.Opacity = expandingFromPreviewCard ? 0.55 : 0.0;
 
-                _capsuleShell.Opacity = 1.0;
+                _capsuleShell.Opacity = expandingFromPreviewCard ? 0.0 : 1.0;
 
                 var fadeOutCapsule = new System.Windows.Media.Animation.DoubleAnimation
                 {
-                    From = 1.0,
+                    From = expandingFromPreviewCard ? 0.0 : 1.0,
                     To = 0.0,
-                    Duration = TimeSpan.FromMilliseconds(AnimationTiming.ScaleMilliseconds(ExpandCapsuleFadeOutMilliseconds)),
+                    Duration = TimeSpan.FromMilliseconds(AnimationTiming.ScaleMilliseconds(
+                        expandingFromPreviewCard ? 1 : ExpandCapsuleFadeOutMilliseconds)),
                     EasingFunction = easeOut
                 };
                 capsuleAnimation = fadeOutCapsule;
 
                 var fadeInShell = new System.Windows.Media.Animation.DoubleAnimation
                 {
-                    From = 0.0,
+                    From = expandingFromPreviewCard ? 0.55 : 0.0,
                     To = 1.0,
-                    Duration = TimeSpan.FromMilliseconds(AnimationTiming.ScaleMilliseconds(ExpandShellFadeInMilliseconds)),
-                    BeginTime = TimeSpan.FromMilliseconds(AnimationTiming.ScaleMilliseconds(ExpandCapsuleFadeOutMilliseconds)),
+                    Duration = TimeSpan.FromMilliseconds(AnimationTiming.ScaleMilliseconds(
+                        expandingFromPreviewCard ? ExpandAnimationMilliseconds : ExpandShellFadeInMilliseconds)),
+                    BeginTime = expandingFromPreviewCard
+                        ? TimeSpan.Zero
+                        : TimeSpan.FromMilliseconds(AnimationTiming.ScaleMilliseconds(ExpandCapsuleFadeOutMilliseconds)),
                     EasingFunction = easeOut
                 };
                 shellAnimation = fadeInShell;
@@ -1106,6 +1128,16 @@ var expandedHeight = collapsed
                 }
                 if (arrangeDeepCapsulesAfterCollapse)
                 {
+                    if (wasDeepCapsulePlaced &&
+                        ChangeEdgeCapsulePaperForm(
+                            EdgeCapsulePaperForm.Collapsed,
+                            reserveWhileExpanded: false))
+                    {
+                        RequestEdgeCapsulePresentation(
+                            false,
+                            EdgeCapsuleTransitionReason.State,
+                            EdgeCapsuleLayout.HorizontalResizeMilliseconds);
+                    }
                     _controller.ArrangeDeepCapsules(animate: true);
                     ClearEdgeCapsuleOpenOrigin();
                     HideMainWindowForDeepCapsuleRest();

@@ -42,9 +42,9 @@ internal sealed class TodoEdgeCapsulePreviewProvider : IEdgeCapsulePreviewProvid
             minimum: 132,
             maximum: 280,
             fixedReserveWidthDip: textLaneReserve,
-            bodyScale: 0.88);
+            bodyScale: 0.96);
         // Estimate exact height for the first 3 todo items so opening cleanly frames them
-        // without slicing the 4th checkbox in half.
+        // without slicing wrapped text or the 4th checkbox in half.
         var availableTextWidth = Math.Max(1, width - textLaneReserve);
         double height;
         if (items.Count == 0)
@@ -64,12 +64,12 @@ internal sealed class TodoEdgeCapsulePreviewProvider : IEdgeCapsulePreviewProvid
                         availableTextWidth),
                     1,
                     3);
-                rowsHeight += AppTypography.Scale(26) + (lines - 1) * AppTypography.Scale(16);
+                rowsHeight += AppTypography.Scale(28) + (lines - 1) * AppTypography.Scale(18);
             }
             var hasMore = snapshot.Total > DefaultVisibleItems;
             var overflowFooterHeight = hasMore ? AppTypography.Scale(24) : 0;
             height = Math.Clamp(
-                Math.Ceiling(chromeAndHeaderHeight + rowsHeight + overflowFooterHeight + 2),
+                Math.Ceiling(chromeAndHeaderHeight + rowsHeight + overflowFooterHeight + 6),
                 104,
                 EdgeCapsulePreviewSize.BuiltInMaximumHeightDip);
         }

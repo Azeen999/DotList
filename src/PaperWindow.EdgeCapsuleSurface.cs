@@ -8,6 +8,8 @@ public sealed partial class PaperWindow
     internal readonly record struct DeepCapsuleModeHandoff(double Left, double Top);
 
     private int _deepCapsuleDevicePlacementGeneration;
+    private Rect? _pendingMorphFromEdgeRect;
+    private int? _pendingMorphAnchorTopDevice;
 
     internal bool TryCaptureDeepCapsuleModeHandoff(out DeepCapsuleModeHandoff handoff)
     {
@@ -165,6 +167,8 @@ public sealed partial class PaperWindow
 
         if (_paper.IsCollapsed)
         {
+            CapturePendingMorphFromEdgeGeometry();
+            _controller.CloseEdgeCapsulePreviewForClose(this);
             ShowMainWindowForDeepCapsuleActivation();
             if (!IsWindowAlive)
             {
@@ -226,6 +230,7 @@ public sealed partial class PaperWindow
             ? DeepCapsuleMainWindowBootstrapBounds()
             : default;
         if (programmaticOrigin == null &&
+            _pendingMorphFromEdgeRect == null &&
             _controller.TryGetRememberedDeepCapsuleExpandedGeometry(
                 _paper, _paper.Width, _paper.Height, out var rememberedGeometry))
         {
@@ -642,14 +647,47 @@ public sealed partial class PaperWindow
             programmaticOrigin: programmaticOrigin);
     }
 
+    private void CapturePendingMorphFromEdgeGeometry()
+    {
+        _pendingMorphFromEdgeRect = null;
+        _pendingMorphAnchorTopDevice = null;
+        if (TryGetEdgeCapsuleAppliedGeometry(out var currentGeom) &&
+            !currentGeom.Bounds.IsEmpty)
+        {
+            var dipOrigin = WindowWorkAreaHelper.DeviceScreenPointToDip(
+                new DeviceScreenPoint(currentGeom.Bounds.Left, currentGeom.Bounds.Top));
+            var scaleX = Math.Max(1, currentGeom.DpiScaleX);
+            var scaleY = Math.Max(1, currentGeom.DpiScaleY);
+            _pendingMorphFromEdgeRect = new Rect(
+                dipOrigin.X,
+                dipOrigin.Y,
+                currentGeom.Bounds.Width / scaleX,
+                currentGeom.Bounds.Height / scaleY);
+            _pendingMorphAnchorTopDevice = currentGeom.Bounds.Top;
+        }
+        else if (TryGetDeepCapsuleTarget(out _, out var targetBounds) &&
+                 !targetBounds.IsEmpty)
+        {
+            var dipOrigin = WindowWorkAreaHelper.DeviceScreenPointToDip(
+                new DeviceScreenPoint(targetBounds.Left, targetBounds.Top));
+            var monitor = DeepCapsuleMonitorGeometry();
+            _pendingMorphFromEdgeRect = new Rect(
+                dipOrigin.X,
+                dipOrigin.Y,
+                targetBounds.Width / Math.Max(1, monitor.DpiScaleX),
+                targetBounds.Height / Math.Max(1, monitor.DpiScaleY));
+            _pendingMorphAnchorTopDevice = targetBounds.Top;
+        }
+    }
+
     private void AlignExpandedToDockedEdge(double targetWidth, double targetHeight, double requiredEdgeInset = 0)
     {
         var monitor = DeepCapsuleMonitorGeometry();
         var width = Math.Max(targetWidth, PaperLayoutDefaults.MinWidth);
         var height = Math.Max(targetHeight, PaperLayoutDefaults.MinHeight);
-        var edgeInset = Math.Max(
-            Math.Max(DeepCapsuleExpandedEdgeInset, requiredEdgeInset),
-            _controller.VisibleDeepCapsuleRestingWidthForQueue(_paper) + DeepCapsuleGap);
+        // The edge slot becomes an invisible reservation when expanded, so anchor the expanded
+        // paper directly at the capsule's screen edge position instead of pushing it inward.
+        var edgeInset = Math.Max(0, requiredEdgeInset);
         var committedFrame = EdgeCapsulePresentationFrame.Hidden;
         var hasCommittedFrame = _edgeCapsuleHost?.TryGetAppliedPresentation(
             out committedFrame) == true;
@@ -659,13 +697,15 @@ public sealed partial class PaperWindow
         var hasQueueTarget = TryGetDeepCapsuleTarget(
             out _,
             out var queueTargetBounds);
-        var anchorTop = !appliedBounds.IsEmpty
-            ? appliedBounds.Top
-            : hasQueueTarget
-                ? queueTargetBounds.Top
-                : WindowNative.TryGetWindowDeviceBounds(this, out var currentBounds)
-                    ? currentBounds.Top
-                    : monitor.WorkArea.Top;
+        var anchorTop = _pendingMorphAnchorTopDevice
+            ?? (!appliedBounds.IsEmpty
+                ? appliedBounds.Top
+                : hasQueueTarget
+                    ? queueTargetBounds.Top
+                    : WindowNative.TryGetWindowDeviceBounds(this, out var currentBounds)
+                        ? currentBounds.Top
+                        : monitor.WorkArea.Top);
+        _pendingMorphAnchorTopDevice = null;
         var targetBounds = EdgeCapsuleGeometry.PaperBoundsForDockedEdge(
             monitor,
             MyDeepCapsuleEdge,
