@@ -571,6 +571,8 @@ public sealed partial class AppController
         }
 
         CancelEdgeCapsulePreviewCollapseHold();
+        var queueKey = QueueKey(window.EdgeCapsulePreviewPaper);
+        CompleteEdgeCapsuleQueueCompositionProxy(queueKey, success: true);
         var transferGeneration = ++_edgeCapsulePreviewTransferGeneration;
         _edgeCapsulePreviewCloseGeneration++;
         _edgeCapsulePreviewQueuedTransferPaperId = null;
@@ -581,11 +583,7 @@ public sealed partial class AppController
         ResetEdgeCapsulePreviewCorridorExitIntent();
 
         var previous = _edgeCapsulePreviewSession;
-        if (previous != null &&
-            !string.Equals(
-                previous.OwnerPaperId,
-                window.EdgeCapsulePreviewPaperId,
-                StringComparison.Ordinal))
+        if (previous != null)
         {
             ReleaseTrackedOutgoingEdgeCapsulePreview();
             if (_windows.TryGetValue(previous.OwnerPaperId, out var oldOwner))
@@ -593,6 +591,10 @@ public sealed partial class AppController
                 oldOwner.SetEdgeCapsulePreviewClosed(animate: false);
             }
             _edgeCapsulePreviewSession = null;
+        }
+        else if (window.IsEdgeCapsulePreviewOpen)
+        {
+            window.SetEdgeCapsulePreviewClosed(animate: false);
         }
 
         var request = window.PrepareEdgeCapsulePreview();
@@ -603,7 +605,6 @@ public sealed partial class AppController
         }
 
         var basePlan = BuildCurrentEdgeCapsuleQueuePlan();
-        var queueKey = QueueKey(window.EdgeCapsulePreviewPaper);
         var next = EdgeCapsulePreviewLayoutCoordinator.OpenOrTransfer(
             basePlan,
             null,

@@ -634,6 +634,10 @@ public sealed partial class PaperWindow
         if (collapsed)
         {
             RestoreExperimentalInactiveTitleBarPresentation();
+            if (_controller.IsEdgeCapsulePreviewOwner(this))
+            {
+                _controller.CloseEdgeCapsulePreviewForClose(this);
+            }
         }
 
         PrepareExperimentalAttachmentForFormTransition(collapsed);
@@ -1244,6 +1248,26 @@ public sealed partial class PaperWindow
                                 return;
                             }
 
+                            if (_edgeCapsuleHost?.IsVisible != true)
+                            {
+                                FlushEdgeCapsulePresentation(
+                                    EdgeCapsuleTransitionReason.State,
+                                    EdgeCapsuleDirty.Presentation | EdgeCapsuleDirty.Measure);
+                                if (_edgeCapsuleHost?.IsVisible != true)
+                                {
+                                    _controller.CloseEdgeCapsulePreviewForClose(this);
+                                    RequestEdgeCapsulePresentation(
+                                        false,
+                                        EdgeCapsuleTransitionReason.State,
+                                        EdgeCapsuleLayout.HorizontalResizeMilliseconds,
+                                        refreshLayout: true);
+                                    FlushEdgeCapsulePresentation(
+                                        EdgeCapsuleTransitionReason.State,
+                                        EdgeCapsuleDirty.Presentation | EdgeCapsuleDirty.Measure);
+                                    _controller.ArrangeDeepCapsules(animate: false);
+                                }
+                            }
+
                             FinalizeWindowTransitionLayout(hideMainWindowBeforeReset: true);
                         }
 
@@ -1258,15 +1282,20 @@ public sealed partial class PaperWindow
 
                 if (arrangeDeepCapsulesAfterCollapse)
                 {
-                    if (wasDeepCapsulePlaced &&
+                    if (wasDeepCapsulePlaced)
+                    {
                         ChangeEdgeCapsulePaperForm(
                             EdgeCapsulePaperForm.Collapsed,
-                            reserveWhileExpanded: false))
-                    {
+                            reserveWhileExpanded: false,
+                            invalidate: false);
                         RequestEdgeCapsulePresentation(
                             false,
                             EdgeCapsuleTransitionReason.State,
-                            EdgeCapsuleLayout.HorizontalResizeMilliseconds);
+                            EdgeCapsuleLayout.HorizontalResizeMilliseconds,
+                            refreshLayout: true);
+                        FlushEdgeCapsulePresentation(
+                            EdgeCapsuleTransitionReason.State,
+                            EdgeCapsuleDirty.Presentation | EdgeCapsuleDirty.Measure);
                     }
 
                     _controller.ArrangeDeepCapsules(animate: true);

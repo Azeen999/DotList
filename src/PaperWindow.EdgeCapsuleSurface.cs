@@ -457,6 +457,32 @@ public sealed partial class PaperWindow
             return;
         }
 
+        if (_paper.IsVisible &&
+            HasDeepCapsuleSlotPlacement &&
+            !IsDeepCapsuleRetractedIntoMaster &&
+            !IsDeepCapsuleSlotRetracting &&
+            !IsDeepCapsuleReordering &&
+            !IsDeepCapsuleDockingHandoff &&
+            _edgeCapsuleHost?.IsVisible != true)
+        {
+            // Never hide the expanded/main PaperWindow if its docked edge capsule host is not
+            // actually visible on screen (otherwise rapid toggles can leave both surfaces hidden).
+            if (EdgeCapsuleSlot != EdgeCapsuleSlotState.CollapsedDocked)
+            {
+                ChangeEdgeCapsulePaperForm(
+                    EdgeCapsulePaperForm.Collapsed,
+                    reserveWhileExpanded: false,
+                    invalidate: false);
+            }
+            FlushEdgeCapsulePresentation(
+                EdgeCapsuleTransitionReason.State,
+                EdgeCapsuleDirty.Presentation | EdgeCapsuleDirty.Measure);
+            if (_edgeCapsuleHost?.IsVisible != true)
+            {
+                return;
+            }
+        }
+
         if (!IsVisible)
         {
             return;
