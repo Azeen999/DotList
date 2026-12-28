@@ -10,18 +10,18 @@
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <CETCompat>false</CETCompat>
-    <AssemblyName>Todo</AssemblyName>
+    <AssemblyName>DotList</AssemblyName>
     <RootNamespace>PaperTodo</RootNamespace>
-    <Product>Todo</Product>
+    <Product>DotList</Product>
     <Version>1.0</Version>
     <AssemblyVersion>1.0.0.0</AssemblyVersion>
     <FileVersion>1.0.0.0</FileVersion>
     <InformationalVersion>1.0</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
-    <ApplicationIcon>assets\PaperTodo.ico</ApplicationIcon>
+    <ApplicationIcon>assets\DotList.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <PaperTodoLmdbLibrary>$(MSBuildProjectDirectory)\native\lmdb\bin\win-x64\papertodo_lmdb.dll</PaperTodoLmdbLibrary>
-    <OutputPath>$(MSBuildProjectDirectory)\输出\Todo-v$(Version)\</OutputPath>
+    <OutputPath>$(MSBuildProjectDirectory)\输出\DotList-v$(Version)\</OutputPath>
     <SatelliteResourceLanguages>en;ja;ko</SatelliteResourceLanguages>
     <DefaultItemExcludes>$(DefaultItemExcludes);输出\**;release-publish\**;PaperTodo.Plugin.Abstractions\**;plugins\**\.runtime\**;plugins\data\**;vendor\**;src\Diagnostics\Debug\**</DefaultItemExcludes>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
@@ -40,7 +40,7 @@
     <Compile Include="src\Diagnostics\Debug\*.cs" />
   </ItemGroup>
   <ItemGroup>
-    <EmbeddedResource Include="assets\PaperTodo.ico" />
+    <EmbeddedResource Include="assets\DotList.ico" />
     <Content Include="plugins\**\*" Exclude="plugins\**\.runtime\**;plugins\data\**">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>Never</CopyToPublishDirectory>

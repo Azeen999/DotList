@@ -10,9 +10,11 @@ public static class SystemSettingsHelper
     private const string RegistryRunPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string StartupApprovedRunPath =
         @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-    private const string AppKeyName = "Todo";
+    private const string AppKeyName = "DotList";
+    private const string LegacyTodoAppKeyName = "Todo";
     private const string LegacyAppKeyName = "PaperTodo";
-    private const string DesktopShortcutFileName = "Todo.lnk";
+    private const string DesktopShortcutFileName = "DotList.lnk";
+    private const string LegacyTodoDesktopShortcutFileName = "Todo.lnk";
     private const string LegacyDesktopShortcutFileName = "PaperTodo.lnk";
 
     public static bool IsStartupEnabled()
@@ -58,11 +60,13 @@ public static class SystemSettingsHelper
             if (!enable)
             {
                 runKey.DeleteValue(AppKeyName, false);
+                runKey.DeleteValue(LegacyTodoAppKeyName, false);
                 runKey.DeleteValue(LegacyAppKeyName, false);
                 return runKey.GetValue(AppKeyName) == null;
             }
 
-            // Re-register the current executable first. Clean up legacy key if present.
+            // Re-register the current executable first. Clean up legacy keys if present.
+            runKey.DeleteValue(LegacyTodoAppKeyName, false);
             runKey.DeleteValue(LegacyAppKeyName, false);
             runKey.SetValue(AppKeyName, $"\"{processPath}\"", RegistryValueKind.String);
             using var approvalKey = Registry.CurrentUser.OpenSubKey(StartupApprovedRunPath, true);
@@ -120,6 +124,9 @@ public static class SystemSettingsHelper
     private static string DesktopShortcutPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), DesktopShortcutFileName);
 
+    private static string LegacyTodoDesktopShortcutPath =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), LegacyTodoDesktopShortcutFileName);
+
     private static string LegacyDesktopShortcutPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), LegacyDesktopShortcutFileName);
 
@@ -144,6 +151,10 @@ public static class SystemSettingsHelper
                 if (File.Exists(DesktopShortcutPath))
                 {
                     File.Delete(DesktopShortcutPath);
+                }
+                if (File.Exists(LegacyTodoDesktopShortcutPath))
+                {
+                    File.Delete(LegacyTodoDesktopShortcutPath);
                 }
                 if (File.Exists(LegacyDesktopShortcutPath))
                 {
@@ -192,6 +203,10 @@ public static class SystemSettingsHelper
                 shortcutType.InvokeMember("IconLocation", System.Reflection.BindingFlags.SetProperty, null, shortcut, new object[] { $"{processPath},0" });
                 shortcutType.InvokeMember("Save", System.Reflection.BindingFlags.InvokeMethod, null, shortcut, null);
 
+                if (File.Exists(LegacyTodoDesktopShortcutPath))
+                {
+                    File.Delete(LegacyTodoDesktopShortcutPath);
+                }
                 if (File.Exists(LegacyDesktopShortcutPath))
                 {
                     File.Delete(LegacyDesktopShortcutPath);
