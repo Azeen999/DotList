@@ -11,6 +11,25 @@
 
 ---
 
+## 🎬 功能演示
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="assets/demo/demo-workflow.gif" alt="贴边胶囊悬停预览、新建待办与三态收起" width="380" />
+      <br />
+      <sub><b>贴边胶囊 · 悬停预览 · 新建与收起</b></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="assets/demo/demo-settings.gif" alt="精简月牙白设置与浅深色实时切换" width="420" />
+      <br />
+      <sub><b>精简设置面板 · 浅色 / 深色主题切换</b></sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## ✨ 主要特性
 
 - **贴边胶囊三态交互（小 ↔ 中 ↔ 大）**：
